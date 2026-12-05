@@ -155,6 +155,14 @@ export const adminCreateMovement = (body) =>
   apiFetch('/admin/stock/movements', { method: 'POST', body: JSON.stringify(body) });
 export const adminDeleteMovement = (id) =>
   apiFetch(`/admin/stock/movements/${id}`, { method: 'DELETE' });
+// Clientes conocidos (tabla customers, separada de las cuentas de users).
+export const adminGetCustomers = () => apiFetch('/admin/customers');
+export const adminUpdateCustomer = (id, body) =>
+  apiFetch(`/admin/customers/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+// Borrado lógico (deleted_at) y su deshacer.
+export const adminDeleteCustomer = (id) => apiFetch(`/admin/customers/${id}`, { method: 'DELETE' });
+export const adminRestoreCustomer = (id) =>
+  apiFetch(`/admin/customers/${id}/restore`, { method: 'POST' });
 
 // Gestión del estado de autenticación en localStorage
 export function saveAuth(accessToken, user) {

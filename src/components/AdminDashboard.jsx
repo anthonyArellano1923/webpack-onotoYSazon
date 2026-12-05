@@ -7,6 +7,7 @@ import {
   adminGetKardex, adminCreateMovement, adminDeleteMovement,
 } from '../services/api';
 import { formatCLP } from './Sections';
+import CustomersPanel from './admin/CustomersPanel';
 import { normalizePhone, phoneToDigits } from '../utils/phone';
 import { IconClose, IconTrash, IconWhatsapp } from './Icons';
 import useModalFocus from '../hooks/useModalFocus';
@@ -79,6 +80,7 @@ const TABS = [
   { id: 'ventas', label: 'Ventas' },
   { id: 'produccion', label: 'Producción' },
   { id: 'usuarios', label: 'Usuarios' },
+  { id: 'clientes', label: 'Clientes' },
   { id: 'packs', label: 'Packs y precios' },
   { id: 'ajustes', label: 'Ajustes' },
 ];
@@ -134,6 +136,7 @@ export default function AdminDashboard({ onClose, onCatalogChange, onPendingChan
       {tab === 'produccion' && <ProduccionTab onCatalogChange={onCatalogChange}
         onViewStockExemptOrders={openStockExemptOrders} />}
       {tab === 'usuarios' && <UsuariosTab />}
+      {tab === 'clientes' && <CustomersPanel />}
       {tab === 'packs' && <PacksTab onCatalogChange={onCatalogChange} />}
       {tab === 'ajustes' && <AjustesTab onCatalogChange={onCatalogChange} />}
     </div>

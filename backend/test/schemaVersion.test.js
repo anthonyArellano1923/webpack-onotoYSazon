@@ -125,3 +125,62 @@ test('migración pack-images-to-keys reescribe URLs de i.ibb.co a claves y es id
   assert.ok(rows.length > 0);
   for (const r of rows) assert.equal(r.image, `pack-${r.id}`);
 });
+
+test('migración customers-table: crea la tabla aislada sobre una BD de la versión anterior', () => {
+  // BD detenida justo antes del paso (p. ej. producción con el deploy previo).
+  const conn = openDb();
+  const target = getSteps().find((s) => s.name === 'customers-table');
+  for (const step of getSteps()) {
+    if (step.version >= target.version) break;
+    step.up(conn);
+    conn.pragma(`user_version = ${step.version}`);
+  }
+  // El baseline (schema.sql) ya la trae; se simula una BD previa sin ella.
+  conn.exec('DROP TABLE IF EXISTS customers');
+  const ordersBefore = conn.prepare("SELECT sql FROM sqlite_master WHERE name = 'orders'").get().sql;
+
+  migrateToLatest(conn);
+  migrateToLatest(conn);
+
+  const cols = conn.prepare("PRAGMA table_info('customers')").all().map((c) => c.name);
+  assert.deepEqual(cols, ['id', 'name', 'phone', 'notes', 'first_season', 'source', 'user_id', 'created_at', 'deleted_at']);
+  assert.equal(conn.prepare("SELECT sql FROM sqlite_master WHERE name = 'orders'").get().sql, ordersBefore);
+  assert.deepEqual(fingerprint(conn), FRESH);
+  // phone es UNIQUE: la carga idempotente depende de esto.
+  conn.prepare("INSERT INTO customers (name, phone) VALUES ('A', '+56912345678')").run();
+  assert.throws(() => conn.prepare("INSERT INTO customers (name, phone) VALUES ('B', '+56912345678')").run(), /UNIQUE/);
+});
+
+test('migración customers-deleted-at: agrega la columna conservando las filas y es idempotente', () => {
+  // BD detenida justo después de customers-table (deploy anterior), con datos.
+  const conn = openDb();
+  const target = getSteps().find((s) => s.name === 'customers-deleted-at');
+  for (const step of getSteps()) {
+    if (step.version >= target.version) break;
+    step.up(conn);
+    conn.pragma(`user_version = ${step.version}`);
+  }
+  // El baseline (schema.sql) ya trae la columna; se recrea la tabla sin ella.
+  conn.exec(`
+    DROP TABLE customers;
+    CREATE TABLE customers (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      name         TEXT    NOT NULL CHECK(length(trim(name)) > 0),
+      phone        TEXT    NOT NULL UNIQUE,
+      notes        TEXT,
+      first_season INTEGER,
+      source       TEXT    NOT NULL DEFAULT 'import',
+      user_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+    INSERT INTO customers (name, phone, first_season) VALUES ('Ana', '+56912345678', 2025);
+  `);
+
+  migrateToLatest(conn);
+  target.up(conn);
+
+  assert.equal(conn.pragma('user_version', { simple: true }), LATEST_VERSION);
+  assert.deepEqual(fingerprint(conn), FRESH);
+  const row = conn.prepare('SELECT name, phone, first_season, deleted_at FROM customers').get();
+  assert.deepEqual({ ...row }, { name: 'Ana', phone: '+56912345678', first_season: 2025, deleted_at: null });
+});

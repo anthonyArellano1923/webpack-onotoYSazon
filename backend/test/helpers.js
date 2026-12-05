@@ -47,6 +47,7 @@ function resetDb() {
     DELETE FROM orders;
     DELETE FROM stock_movements;
     DELETE FROM production_batches;
+    DELETE FROM customers;
     DELETE FROM users;
   `);
 }

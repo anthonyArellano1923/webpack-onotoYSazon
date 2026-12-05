@@ -167,6 +167,26 @@ CREATE TABLE IF NOT EXISTS order_events (
 );
 CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events(order_id, occurred_at);
 
+-- Clientes conocidos (p. ej. compradores de temporadas anteriores al sitio),
+-- separados de `users` a propósito: users.phone es UNIQUE y una fila acá no
+-- debe bloquear el registro futuro de esa persona. user_id se llena cuando se
+-- vincule a una cuenta. phone normalizado +56XXXXXXXXX (normalizePhone).
+-- Tabla aislada: no la lee ni la escribe el checkout, el stock ni las tandas.
+-- deleted_at: borrado lógico (como orders). Un cliente borrado conserva su
+-- teléfono reservado (phone sigue UNIQUE): se recupera con "Deshacer"/restore,
+-- no re-importándolo.
+CREATE TABLE IF NOT EXISTS customers (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT    NOT NULL CHECK(length(trim(name)) > 0),
+  phone        TEXT    NOT NULL UNIQUE,
+  notes        TEXT,
+  first_season INTEGER,
+  source       TEXT    NOT NULL DEFAULT 'import',
+  user_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+  deleted_at   TEXT
+);
+
 CREATE TRIGGER IF NOT EXISTS orders_updated_at
   AFTER UPDATE ON orders
 BEGIN
