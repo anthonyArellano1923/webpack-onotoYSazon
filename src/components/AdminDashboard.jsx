@@ -10,6 +10,7 @@ import { formatCLP } from './Sections';
 import { normalizePhone, phoneToDigits } from '../utils/phone';
 import { IconClose, IconTrash, IconWhatsapp } from './Icons';
 import useModalFocus from '../hooks/useModalFocus';
+import useMediaQuery from '../hooks/useMediaQuery';
 
 // QA-16: 'entregado'/'pendiente_entrega' salieron del enum de estado — la
 // entrega es ahora su propia columna (delivered_at), no un estado de pago.
@@ -72,6 +73,59 @@ function formatCountdown(mins) {
   if (mins <= 0) return 'venció';
   return `vence en ${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
 }
+
+/**
+ * Composite state of a sale, shared by the desktop table and the mobile cards
+ * so both read the same rules (status + review + delivered_at + stock_exempt).
+ * @param {object} o Order as returned by GET /admin/orders.
+ * @returns {{cancelled: boolean, isStockExempt: boolean, unconfirmed: boolean, showReview: boolean, delivered: boolean}}
+ */
+function getOrderFlags(o) {
+  const cancelled = o.status === 'cancelado';
+  return {
+    cancelled,
+    // Encargo whose stock is not reserved yet (a cancelled one no longer counts).
+    isStockExempt: (o.stock_exempt === true || o.stock_exempt === 1) && !cancelled,
+    // PLAN-11: web order not validated yet; it cannot be delivered (backend answers 409).
+    unconfirmed: o.review === 'por_confirmar' || o.review === 'vencido',
+    // The review mark is hidden for cancelled orders even if `review` still flags them.
+    showReview: (o.review === 'por_confirmar' || o.review === 'vencido') && !cancelled,
+    delivered: !!o.delivered_at,
+  };
+}
+
+/**
+ * Warning marks shown next to the customer's name ("Encargo por confirmar",
+ * "Por confirmar" / "Vencido"), in the same order the table always used.
+ * @param {object} o Order.
+ * @param {ReturnType<typeof getOrderFlags>} [flags] Precomputed flags.
+ * @returns {string[]} Mark labels.
+ */
+function getOrderMarks(o, flags = getOrderFlags(o)) {
+  const marks = [];
+  if (flags.isStockExempt) marks.push('Encargo por confirmar');
+  if (flags.showReview) marks.push(o.review === 'vencido' ? 'Vencido' : 'Por confirmar');
+  return marks;
+}
+
+/**
+ * Date shown on a mobile card: the free-text delivery hint typed at checkout
+ * (`date_hint`) or, when empty, the order date, labelled as such.
+ * @param {object} o Order.
+ * @returns {{isDelivery: boolean, label: string, value: string}}
+ */
+function getOrderDateLabel(o) {
+  const hint = String(o.date_hint || '').trim();
+  return hint
+    ? { isDelivery: true, label: 'Entrega', value: hint }
+    : { isDelivery: false, label: 'Fecha del pedido', value: formatLocalDate(o.created_at) };
+}
+
+/** Inline style of the warning marks under the customer's name in the desktop table. */
+const ORDER_MARK_STYLE = { display: 'block', marginTop: 3, fontSize: 11.5, fontWeight: 700, color: 'var(--onoto-crimson, #880D1E)' };
+
+/** Below this width the Ventas table (12 columns) becomes a list of cards. */
+const COMPACT_ORDERS_QUERY = '(max-width: 767.98px)';
 
 // QA-16: pestaña "Producción" nueva, entre Ventas y Usuarios.
 const TABS = [
@@ -222,6 +276,11 @@ function VentasTab({ onCatalogChange, onPendingChange, showStockExemptOnly, onCl
   const [now, setNow] = useState(() => Date.now());
   const [showForm, setShowForm] = useState(false);
   const [editingEncargoId, setEditingEncargoId] = useState(null);
+  // Mobile: cards instead of the table; `detailId` is the order open in the sheet.
+  const isCompact = useMediaQuery(COMPACT_ORDERS_QUERY);
+  const [detailId, setDetailId] = useState(null);
+  // Rotating to landscape (>= 768 px) shows the table: drop the open sheet so it does not reappear later.
+  useEffect(() => { if (!isCompact) setDetailId(null); }, [isCompact]);
 
   const load = useCallback(() => {
     adminGetOrders().then((d) => { setOrders(d.orders); setError(''); onPendingChange?.(); }).catch((e) => setError(e.message));
@@ -314,6 +373,10 @@ function VentasTab({ onCatalogChange, onPendingChange, showStockExemptOnly, onCl
     ? orders.filter((o) => (o.stock_exempt === true || o.stock_exempt === 1) && o.status !== 'cancelado')
     : orders;
 
+  // Read live from `orders` on every render so the sheet reflects each edit;
+  // if the order disappears (deleted), the sheet closes on its own.
+  const detailOrder = detailId == null ? null : orders.find((o) => o.id === detailId) || null;
+
   return (
     <>
       {error && <ErrorMsg msg={error} onRetry={() => { setError(''); load(); }} />}
@@ -376,6 +439,33 @@ function VentasTab({ onCatalogChange, onPendingChange, showStockExemptOnly, onCl
         </div>
       </details>
 
+      {isCompact ? (
+        <>
+          {/* Mobile (< 768 px): one card per sale; tapping it opens the detail sheet. */}
+          {visibleOrders.length === 0
+            ? <p className="order-cards__empty">
+                {showStockExemptOnly ? 'No hay encargos pendientes de confirmación.' : 'Sin ventas todavía.'}
+              </p>
+            : <ul className="order-cards" aria-label="Ventas">
+                {visibleOrders.map((o) => (
+                  <OrderCard key={o.id} order={o} onOpen={() => setDetailId(o.id)} />
+                ))}
+              </ul>
+          }
+          {detailOrder &&
+            <OrderDetailSheet order={detailOrder}
+              onClose={() => { setDetailId(null); setEditingEncargoId(null); }}
+              onPatch={(body) => patchOrder(detailOrder.id, body)}
+              onChangeStatus={(status) => changeStatus(detailOrder, status)}
+              onRemove={() => removeOrder(detailOrder)}
+              encargoOpen={editingEncargoId === detailOrder.id}
+              onToggleEncargo={() => setEditingEncargoId((id) => id === detailOrder.id ? null : detailOrder.id)}
+              onConfirmEncargo={(values) => confirmEncargo(detailOrder, values)}
+              onCancelEncargo={() => setEditingEncargoId(null)}
+              actionError={actionError} onDismissError={() => setActionError('')} />
+          }
+        </>
+      ) : (
       <div className="admin-table-wrap">
         <table className="admin-table">
           <thead>
@@ -386,25 +476,16 @@ function VentasTab({ onCatalogChange, onPendingChange, showStockExemptOnly, onCl
           </thead>
           <tbody>
             {visibleOrders.map((o) => {
-              const isStockExempt = (o.stock_exempt === true || o.stock_exempt === 1) && o.status !== 'cancelado';
-              // PLAN-11: no se entrega un pedido web sin confirmar (el backend responde 409).
-              const unconfirmed = o.review === 'por_confirmar' || o.review === 'vencido';
+              // Shared composite-state rules (same ones the mobile cards use).
+              const flags = getOrderFlags(o);
+              const { isStockExempt, unconfirmed } = flags;
               return (
               <Fragment key={o.id}>
               <tr style={isStockExempt ? { background: 'rgba(183, 121, 31, 0.1)' } : undefined}>
                 <td>{formatLocalDate(o.created_at)}</td>
                 <td>
                   {o.customer.name || '—'}
-                  {isStockExempt &&
-                    <span style={{ display: 'block', marginTop: 3, fontSize: 11.5, fontWeight: 700, color: 'var(--onoto-crimson, #880D1E)' }}>
-                      Encargo por confirmar
-                    </span>
-                  }
-                  {unconfirmed && o.status !== 'cancelado' &&
-                    <span style={{ display: 'block', marginTop: 3, fontSize: 11.5, fontWeight: 700, color: 'var(--onoto-crimson, #880D1E)' }}>
-                      {o.review === 'vencido' ? 'Vencido' : 'Por confirmar'}
-                    </span>
-                  }
+                  {getOrderMarks(o, flags).map((mark) => <span key={mark} style={ORDER_MARK_STYLE}>{mark}</span>)}
                 </td>
                 <td>{o.customer.phone || '—'}</td>
                 <td>{o.quantity_hallacas}</td>
@@ -473,7 +554,171 @@ function VentasTab({ onCatalogChange, onPendingChange, showStockExemptOnly, onCl
           </tbody>
         </table>
       </div>
+      )}
     </>
+  );
+}
+
+/**
+ * Status chips of a sale: payment status, warning marks (encargo / review)
+ * and "Entregado". Same information the desktop row shows, as compact pills.
+ * @param {{order: object, flags?: ReturnType<typeof getOrderFlags>}} props
+ */
+function OrderStatusChips({ order: o, flags = getOrderFlags(o) }) {
+  return (
+    <span className="order-chips">
+      <span className={`order-chip order-chip--${o.status}`}>{STATUS_LABELS[o.status] || o.status}</span>
+      {getOrderMarks(o, flags).map((mark) => (
+        <span key={mark} className="order-chip order-chip--alert">{mark}</span>
+      ))}
+      {flags.delivered && <span className="order-chip order-chip--delivered">✓ Entregado</span>}
+    </span>
+  );
+}
+
+/**
+ * Mobile card of one sale (< 768 px): customer, hallacas, composite status and
+ * delivery date at a glance. The whole card is a button that opens the detail.
+ * @param {{order: object, onOpen: () => void}} props
+ */
+function OrderCard({ order: o, onOpen }) {
+  const flags = getOrderFlags(o);
+  const date = getOrderDateLabel(o);
+  const classes = ['order-card'];
+  if (flags.isStockExempt) classes.push('order-card--encargo');
+  if (flags.cancelled) classes.push('order-card--cancelled');
+  return (
+    <li>
+      <button type="button" className={classes.join(' ')} onClick={onOpen} aria-haspopup="dialog">
+        <span className="order-card__top">
+          <span className="order-card__name">{o.customer.name || '—'}</span>
+          <span className="order-card__qty"><strong>{o.quantity_hallacas}</strong> hallacas</span>
+        </span>
+        <OrderStatusChips order={o} flags={flags} />
+        {/* "Entrega:" = date the customer asked for; "Fecha del pedido:" = fallback when none was given. */}
+        <span className={`order-card__date${date.isDelivery ? '' : ' order-card__date--fallback'}`}>
+          <span className="order-card__date-label">{date.label}:</span> {date.value}
+        </span>
+        <span className="order-card__chevron" aria-hidden="true">›</span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Mobile detail sheet of one sale: everything the desktop row has (phone,
+ * total, method, status, delivered, source, delivery/address, notes, actions).
+ * Every edit goes through the SAME handlers the table uses (patchOrder,
+ * changeStatus, removeOrder, confirmEncargo), passed in by VentasTab.
+ */
+function OrderDetailSheet({
+  order: o, onClose, onPatch, onChangeStatus, onRemove,
+  encargoOpen, onToggleEncargo, onConfirmEncargo, onCancelEncargo,
+  actionError, onDismissError,
+}) {
+  // Focus trap + Esc; the modal stack makes Esc close only this sheet, not the panel.
+  const ref = useModalFocus(onClose);
+  const flags = getOrderFlags(o);
+  const { isStockExempt, unconfirmed } = flags;
+  const name = o.customer.name || 'cliente';
+  const wa = whatsappLink(o.customer.phone);
+  const date = getOrderDateLabel(o);
+  const titleId = `order-sheet-title-${o.id}`;
+  const deliveredHint = isStockExempt ? 'Confirma el encargo y reserva su stock antes de marcarlo como entregado.'
+    : unconfirmed ? 'Confirma el pedido antes de marcarlo como entregado.' : null;
+
+  return (
+    <div className="order-sheet__backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="order-sheet" ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <div className="order-sheet__header">
+          <h3 id={titleId} className="order-sheet__title">{o.customer.name || '—'}</h3>
+          <button type="button" className="order-sheet__close" onClick={onClose} aria-label="Cerrar detalle">
+            <IconClose />
+          </button>
+        </div>
+        <OrderStatusChips order={o} flags={flags} />
+
+        {actionError &&
+          <div role="alert" className="auth-modal__error order-sheet__error">
+            <span>{actionError}</span>
+            <button type="button" className="btn btn--glass" onClick={onDismissError} aria-label="Cerrar aviso">✕</button>
+          </div>
+        }
+
+        <dl className="order-sheet__facts">
+          <div><dt>Hallacas</dt><dd>{o.quantity_hallacas}</dd></div>
+          <div><dt>Total</dt><dd>{o.total_clp === null ? 'a coordinar' : formatCLP(o.total_clp)}</dd></div>
+          <div className="order-sheet__wide">
+            <dt>Fecha de entrega</dt>
+            <dd>{date.isDelivery ? date.value : 'Sin indicar'}</dd>
+          </div>
+          <div className="order-sheet__wide"><dt>Fecha del pedido</dt><dd>{formatLocalDate(o.created_at)}</dd></div>
+          <div className="order-sheet__wide">
+            <dt>Teléfono</dt>
+            <dd>
+              {o.customer.phone
+                ? <span className="order-sheet__contact">
+                    <a className="btn btn--glass" href={`tel:${o.customer.phone}`}>{o.customer.phone}</a>
+                    {wa &&
+                      <a className="btn btn--glass" href={wa} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp a ${name}`}>
+                        <IconWhatsapp size={16} /> WhatsApp
+                      </a>}
+                  </span>
+                : '—'}
+            </dd>
+          </div>
+          <div><dt>Origen</dt><dd>{o.source}</dd></div>
+          <div><dt>Entrega</dt><dd>{o.delivery || '—'}</dd></div>
+          {o.address && <div className="order-sheet__wide"><dt>Dirección</dt><dd>{o.address}</dd></div>}
+          <div className="order-sheet__wide"><dt>Comentarios</dt><dd>{o.notes || '—'}</dd></div>
+        </dl>
+
+        <div className="order-sheet__controls">
+          <label>Método
+            <select className="form-input" value={o.payment_method || ''}
+              onChange={(e) => onPatch({ paymentMethod: e.target.value || null })}>
+              <option value="">—</option>
+              {Object.entries(METHOD_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label>Estado
+            <select className="form-input" value={o.status}
+              onChange={(e) => onChangeStatus(e.target.value)}>
+              {Object.entries(STATUS_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          {/* QA-16: delivery is its own column (delivered_at), not a payment status. */}
+          <label className={`order-sheet__check${deliveredHint ? ' order-sheet__check--disabled' : ''}`}>
+            <input type="checkbox" checked={!!o.delivered_at}
+              onChange={(e) => onPatch({ delivered: e.target.checked })}
+              disabled={isStockExempt || unconfirmed}
+              aria-describedby={deliveredHint ? `order-sheet-delivered-${o.id}` : undefined} />
+            Entregado
+          </label>
+          {deliveredHint &&
+            <p id={`order-sheet-delivered-${o.id}`} className="order-sheet__hint">{deliveredHint}</p>}
+        </div>
+
+        <div className="order-sheet__actions">
+          {isStockExempt &&
+            <button type="button" className="btn btn--primary" onClick={onToggleEncargo}
+              aria-expanded={encargoOpen} aria-controls={`confirmar-encargo-${o.id}`}>
+              Confirmar encargo
+            </button>
+          }
+          {/* QA-12: physical delete (admin mistakes/tests), same confirm() as the table. */}
+          <button type="button" className="btn btn--glass" onClick={onRemove}
+            aria-label={`Borrar venta de ${o.customer.name || 'cliente'}`}>
+            <IconTrash size={15} /> Borrar venta
+          </button>
+        </div>
+        {encargoOpen &&
+          <div className="order-sheet__encargo">
+            <ConfirmEncargoForm order={o} onConfirm={onConfirmEncargo} onCancel={onCancelEncargo} />
+          </div>
+        }
+      </div>
+    </div>
   );
 }
 
