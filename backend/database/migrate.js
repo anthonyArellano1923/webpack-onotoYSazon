@@ -617,6 +617,39 @@ function migratePackImagesToKeys(db) {
   ).run();
 }
 
+/* ---- customers: clientes conocidos, separados de users (no bloquean registro) ---- */
+/**
+ * Creates the `customers` table if missing. Purely additive: it touches no
+ * other table, so it cannot affect orders, stock or checkout. Mirrors the
+ * definition in schema.sql (keep both in sync). Idempotent.
+ * @param {import('better-sqlite3').Database} db
+ */
+function createCustomersTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS customers (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      name         TEXT    NOT NULL CHECK(length(trim(name)) > 0),
+      phone        TEXT    NOT NULL UNIQUE,
+      notes        TEXT,
+      first_season INTEGER,
+      source       TEXT    NOT NULL DEFAULT 'import',
+      user_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+}
+
+/* ---- customers: borrado lógico (deleted_at), igual que orders ---- */
+/**
+ * Adds customers.deleted_at if missing. Purely additive (ALTER ADD COLUMN on
+ * the isolated customers table). Idempotent.
+ * @param {import('better-sqlite3').Database} db
+ */
+function addCustomersDeletedAtColumn(db) {
+  if (tableColumns(db, 'customers').some((c) => c.name === 'deleted_at')) return;
+  db.exec('ALTER TABLE customers ADD COLUMN deleted_at TEXT');
+}
+
 /**
  * Pasos de migración en orden de ejecución. Fuente única del orden: la usan
  * runMigrations (tests) y database/schema.js (versionado con user_version).
@@ -649,6 +682,10 @@ const STEPS = [
   { name: 'seed-settings', up: seedSettings },
   { name: 'seed-packs', up: seedPacks },
   { name: 'pack-images-to-keys', up: migratePackImagesToKeys },
+  // Clientes de temporadas previas: tabla nueva y aislada (puramente aditiva).
+  { name: 'customers-table', up: createCustomersTable },
+  // Borrado lógico de clientes: columna aparte, sin tocar el paso anterior.
+  { name: 'customers-deleted-at', up: addCustomersDeletedAtColumn },
 ];
 
 /**

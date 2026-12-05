@@ -1,0 +1,128 @@
+/* Pestaña "Clientes" del panel admin (CustomersPanel.jsx).
+   Lista en tarjetas (no tabla) para leerse a 375 px sin scroll horizontal.
+   Archivo propio para no chocar con los cambios de styles.css de otros hilos. */
+
+.customers-panel { min-width: 0; }
+
+.customers-panel__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 16px;
+}
+.customers-panel__search { flex: 1 1 220px; min-width: 0; }
+.customers-panel__count { margin: 0; font-size: 13px; color: var(--fg-subtle); }
+
+.customers-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+
+.customer-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+}
+.customer-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.customer-card__name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.customer-card__meta {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--fg-subtle);
+  overflow-wrap: anywhere;
+}
+.customer-card__notes {
+  margin: 8px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.customer-card__phone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: none;
+}
+.customer-card__badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--surface-tint);
+  border: 1px solid var(--line);
+  vertical-align: middle;
+}
+.customer-card__edit-btn { flex: none; min-height: 44px; min-width: 44px; padding: 8px 14px; }
+
+/* Formulario de edición dentro de la tarjeta */
+.customer-form { display: grid; gap: 12px; margin-top: 4px; }
+.customer-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+/* 16 px: con menos, Safari de iOS hace zoom al enfocar el campo. */
+.customers-panel .form-input { font-size: 16px; min-height: 44px; }
+.customer-form__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.customer-form__actions .btn { min-height: 44px; flex: 1 1 120px; }
+.customer-form__hint { margin: -4px 0 0; font-size: 12.5px; color: var(--fg-subtle); text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+/* Borrar (secundario, abajo a la derecha) */
+.customer-card__actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.customer-card__delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  color: var(--fg-subtle);
+}
+
+/* Aviso "Se borró a X · Deshacer": pegado abajo mientras se ve la lista */
+.customers-undo {
+  position: sticky;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.25);
+}
+.customers-undo__text { flex: 1 1 auto; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.customers-undo .btn { flex: none; }
+.customers-undo .btn { min-height: 44px; }
+.customers-undo__close { min-width: 44px; padding: 8px 12px; font-size: 20px; line-height: 1; }

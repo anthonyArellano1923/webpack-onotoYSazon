@@ -10,6 +10,9 @@ const {
 const {
   getKardex, createMovement, deleteMovement,
 } = require('../controllers/stock.controller');
+const {
+  importCustomers, listCustomers, updateCustomer, deleteCustomer, restoreCustomer,
+} = require('../controllers/customers.controller');
 const { requireAuth } = require('../middleware/auth');
 const { adminOnly } = require('../middleware/adminOnly');
 
@@ -34,6 +37,15 @@ router.get('/orders/:id/events', getOrderEvents);
 router.get('/users', getAllUsers);
 // QA-12 (ampliado): borrado físico de usuarios; bloquea cuentas admin (403).
 router.delete('/users/:id', deleteUser);
+
+// Clientes conocidos (tabla customers, separada de users): carga idempotente
+// por teléfono, listado, edición y borrado lógico (deleted_at) con restore.
+// No crean cuentas ni tocan pedidos/stock.
+router.get('/customers', listCustomers);
+router.post('/customers/import', importCustomers);
+router.patch('/customers/:id', updateCustomer);
+router.delete('/customers/:id', deleteCustomer);
+router.post('/customers/:id/restore', restoreCustomer);
 
 // Packs y precios
 router.get('/packs', getPacks);
